@@ -31,6 +31,8 @@ jobs:
         run: npx expo export --platform web --output-dir dist
         env:
           EXPO_BASE_URL: /ibmol-game-hub
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

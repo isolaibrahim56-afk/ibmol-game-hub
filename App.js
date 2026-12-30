@@ -1,6 +1,8 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Linking,
+  Platform,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -9,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { supabase, supabaseConfigured } from './lib/supabase';
 
 const games = [
   { id: 'neon-strike', title: 'Neon Strike', genre: 'Action', icon: '⚡', color: '#b8ff5c', note: 'Fast hands. Bigger score.' },
@@ -117,6 +120,106 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [supportMessage, setSupportMessage] = useState('');
   const [notice, setNotice] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminRole, setAdminRole] = useState(null);
+  const [authSession, setAuthSession] = useState(null);
+  const [adminList, setAdminList] = useState([]);
+  const [adminNotice, setAdminNotice] = useState('');
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState('');
+
+  const refreshAdminList = async () => {
+    if (!supabase || adminRole !== 'owner') return;
+    setAdminBusy(true);
+    try {
+      const { data, error } = await supabase
+        .from('admin_allowlist')
+        .select('email, role, created_at')
+        .order('created_at', { ascending: true });
+      if (error) {
+        setAdminNotice('Could not load administrators. Check the Supabase table migration and access policies.');
+      } else {
+        setAdminList(data);
+      }
+    } catch {
+      setAdminNotice('Could not load administrators. Check the Supabase table migration and access policies.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+    let active = true;
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) setAdminNotice('Could not restore the admin session. Please sign in again.');
+      setAuthSession(data?.session ?? null);
+    }).catch(() => {
+      if (active) setAdminNotice('Could not restore the admin session. Please sign in again.');
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setAuthSession(session);
+    });
+    if (Platform.OS !== 'web') {
+      const handleDeepLink = async (url) => {
+        if (!url?.includes('code=')) return;
+        const { error } = await supabase.auth.exchangeCodeForSession(url);
+        if (error) setAdminNotice('That sign-in link has expired. Request a new one.');
+      };
+      Linking.getInitialURL().then(handleDeepLink).catch(() => {
+        setAdminNotice('Could not open the sign-in link on this device. Try the link in your browser.');
+      });
+      const linkSubscription = Linking.addEventListener('url', ({ url }) => handleDeepLink(url));
+      return () => {
+        active = false;
+        subscription.unsubscribe();
+        linkSubscription.remove();
+      };
+    }
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authSession || !supabase) {
+      setAdminRole(null);
+      setUser((current) => current?.role === 'owner' || current?.role === 'admin' ? null : current);
+      return undefined;
+    }
+    setAdminRole(null);
+    setUser((current) => current?.role === 'owner' || current?.role === 'admin' ? null : current);
+    let active = true;
+    supabase.rpc('current_admin_role').then(async ({ data, error }) => {
+      if (!active) return;
+      if (error) {
+        setAdminNotice('Admin access is not configured yet. Contact the app owner.');
+        return;
+      }
+      if (data !== 'owner' && data !== 'admin') {
+        setAdminNotice('This email is not approved for the admin portal.');
+        await supabase.auth.signOut();
+        return;
+      }
+      setAdminRole(data);
+      setUser({ name: authSession.user.email, role: data });
+      setAdminEmail(authSession.user.email ?? '');
+      setAdminNotice('');
+      setModal('');
+      setScreen('admin');
+    }).catch(() => {
+      if (active) setAdminNotice('Could not verify admin access. Check the Supabase connection and try again.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [authSession]);
+
+  useEffect(() => {
+    if (screen === 'admin' && adminRole === 'owner') refreshAdminList();
+  }, [screen, adminRole]);
 
   useEffect(() => {
     if (!playing || seconds <= 0) return undefined;
@@ -227,6 +330,82 @@ export default function App() {
     setNotice('');
   };
 
+  const requestAdminSignIn = async () => {
+    if (!supabaseConfigured || !supabase) {
+      setAdminNotice('Admin sign-in is not connected yet. The app owner must finish the Supabase setup.');
+      return;
+    }
+    if (!adminEmail.trim() || !adminEmail.includes('@')) {
+      setAdminNotice('Enter the email address approved by the app owner.');
+      return;
+    }
+    setAdminBusy(true);
+    setAdminNotice('');
+    const redirectTo = Platform.OS === 'web' && typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : Linking.createURL('admin-access');
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: adminEmail.trim().toLowerCase(),
+        options: { emailRedirectTo: redirectTo },
+      });
+      setAdminNotice(error
+        ? 'Could not send the sign-in link. Check the Supabase Auth email settings and try again.'
+        : 'If this address is approved, a secure sign-in link will arrive by email.');
+    } catch {
+      setAdminNotice('Could not reach Supabase. Check the connection and try again.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const addAdministrator = async () => {
+    const normalizedEmail = adminEmail.trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
+      setAdminNotice('Enter a valid email address to approve.');
+      return;
+    }
+    setAdminBusy(true);
+    try {
+      const { error } = await supabase.from('admin_allowlist').insert({ email: normalizedEmail, role: 'admin' });
+      if (error) {
+        setAdminNotice(error.code === '23505' ? 'That email is already on the administrator list.' : 'Could not add that address. Check the database policies.');
+      } else {
+        setAdminEmail('');
+        setAdminNotice('Administrator email added. They can request a secure sign-in link now.');
+        await refreshAdminList();
+      }
+    } catch {
+      setAdminNotice('Could not reach Supabase. Check the connection and try again.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const removeAdministrator = async () => {
+    if (!pendingRemoval || !supabase) return;
+    setAdminBusy(true);
+    try {
+      const { error } = await supabase
+        .from('admin_allowlist')
+        .delete()
+        .eq('email', pendingRemoval)
+        .eq('role', 'admin');
+      setPendingRemoval('');
+      if (error) {
+        setAdminNotice('Could not remove that administrator. Check the database policies.');
+      } else {
+        setAdminNotice('Administrator access removed.');
+        await refreshAdminList();
+      }
+    } catch {
+      setPendingRemoval('');
+      setAdminNotice('Could not reach Supabase. Check the connection and try again.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
   const renderHeader = () => (
     <View style={styles.header}>
       <Pressable onPress={() => setScreen('home')} style={styles.brand}>
@@ -259,7 +438,7 @@ export default function App() {
           <Text style={[styles.tabLabel, screen === id && styles.tabActive]}>{label}</Text>
         </Pressable>
       ))}
-      {user?.role === 'admin' && (
+      {adminRole && (
         <Pressable onPress={() => setScreen('admin')} style={styles.tabItem}>
           <Text style={[styles.tabIcon, screen === 'admin' && styles.tabActive]}>⚙</Text>
           <Text style={[styles.tabLabel, screen === 'admin' && styles.tabActive]}>Admin</Text>
@@ -467,10 +646,46 @@ export default function App() {
   );
 
   const renderAdmin = () => {
-    if (user?.role !== 'admin') {
-      return <View style={styles.emptyState}><Text style={styles.emptyTitle}>Admin access restricted</Text><Text style={styles.pageDescription}>This area is only available to accounts verified by the server as administrators.</Text><ActionButton secondary onPress={() => setScreen('home')}>BACK TO HOME</ActionButton></View>;
+    if (adminRole !== 'owner' && adminRole !== 'admin') {
+      return <View style={styles.emptyState}><Text style={styles.emptyTitle}>Admin access restricted</Text><Text style={styles.pageDescription}>Only email-verified accounts on the owner's allowlist can access this portal.</Text><ActionButton onPress={() => setModal('adminSignIn')}>ADMIN SIGN IN</ActionButton><ActionButton secondary onPress={() => setScreen('home')}>BACK TO HOME</ActionButton></View>;
     }
-    return <View style={styles.pageIntro}><Text style={styles.sectionKicker}>ADMIN CONSOLE</Text><Text style={styles.pageTitle}>Platform overview</Text><Text style={styles.pageDescription}>Manage releases, support, and sponsored placements from a protected admin account.</Text></View>;
+    return (
+      <View style={styles.pageIntro}>
+        <Text style={styles.sectionKicker}>RESTRICTED · {adminRole.toUpperCase()}</Text>
+        <Text style={styles.pageTitle}>Admin portal</Text>
+        <Text style={styles.pageDescription}>Signed in as {authSession?.user?.email}. Only verified, approved email addresses can access this area.</Text>
+        {adminRole === 'owner' ? (
+          <View style={styles.adminPanel}>
+            <Text style={styles.supportTitle}>Approved administrators</Text>
+            <Text style={styles.pageDescription}>Add an email address to grant admin access. That person must verify the same email to sign in.</Text>
+            <Field label="EMAIL TO APPROVE" placeholder="person@example.com" value={adminEmail} onChangeText={setAdminEmail} />
+            <ActionButton onPress={addAdministrator}>{adminBusy ? 'PLEASE WAIT…' : 'ADD ADMIN EMAIL'}</ActionButton>
+            <View style={styles.adminList}>
+              {adminList.map((entry) => (
+                <View key={entry.email} style={styles.adminRow}>
+                  <View style={styles.adminIdentity}>
+                    <Text style={styles.adminEntryEmail}>{entry.email}</Text>
+                    <Text style={styles.adminEntryRole}>{entry.role.toUpperCase()}</Text>
+                  </View>
+                  {entry.role === 'admin' && (
+                    <Pressable onPress={() => setPendingRemoval(entry.email)} style={styles.removeButton}>
+                      <Text style={styles.removeButtonText}>REMOVE</Text>
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+              {adminList.length === 0 && <Text style={styles.disclaimer}>{adminBusy ? 'Loading approved emails…' : 'No approved emails found. Check the database setup.'}</Text>}
+            </View>
+          </View>
+        ) : (
+          <View style={styles.adminPanel}>
+            <Text style={styles.supportTitle}>Administrator access</Text>
+            <Text style={styles.pageDescription}>The owner manages which email addresses are allowed into the admin portal.</Text>
+          </View>
+        )}
+        {!!adminNotice && <Text style={styles.notice}>{adminNotice}</Text>}
+      </View>
+    );
   };
 
   const renderModal = () => {
@@ -480,9 +695,15 @@ export default function App() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Pressable style={styles.closeButton} onPress={() => setModal('')}><Text style={styles.closeText}>×</Text></Pressable>
-            <Text style={styles.sectionKicker}>PLAYER ACCOUNT</Text><Text style={styles.modalTitle}>Hey, {user?.name}.</Text>
-            <Text style={styles.pageDescription}>This is a prototype session. Account settings and saved progress are not connected yet.</Text>
-            <ActionButton secondary onPress={() => { setUser(null); setModal(''); }}>SIGN OUT</ActionButton>
+            <Text style={styles.sectionKicker}>{adminRole ? 'VERIFIED ADMIN ACCOUNT' : 'PLAYER ACCOUNT'}</Text><Text style={styles.modalTitle}>Hey, {user?.name}.</Text>
+            <Text style={styles.pageDescription}>{adminRole ? 'Your admin sign-in uses a verified, owner-approved email.' : 'This is a prototype player session. Account settings and saved progress are not connected yet.'}</Text>
+            <ActionButton secondary onPress={async () => {
+              if (adminRole && supabase) await supabase.auth.signOut();
+              setUser(null);
+              setAdminRole(null);
+              setAuthSession(null);
+              setModal('');
+            }}>SIGN OUT</ActionButton>
           </View>
         </View>
       );
@@ -499,6 +720,21 @@ export default function App() {
         </View>
       );
     }
+    if (modal === 'adminSignIn') {
+      return (
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Pressable style={styles.closeButton} onPress={() => setModal('')}><Text style={styles.closeText}>×</Text></Pressable>
+            <Text style={styles.sectionKicker}>OWNER-APPROVED ACCOUNTS ONLY</Text>
+            <Text style={styles.modalTitle}>Admin sign in</Text>
+            <Text style={styles.pageDescription}>Enter an email the owner added to the allowlist. We'll send a one-time secure sign-in link; there are no admin passwords in this app.</Text>
+            <Field label="APPROVED EMAIL" placeholder="name@example.com" value={adminEmail} onChangeText={setAdminEmail} />
+            {!!adminNotice && <Text style={styles.notice}>{adminNotice}</Text>}
+            <ActionButton onPress={requestAdminSignIn}>{adminBusy ? 'SENDING…' : 'EMAIL ME A SIGN-IN LINK'}</ActionButton>
+          </View>
+        </View>
+      );
+    }
     return (
       <View style={styles.modalBackdrop}>
         <View style={styles.modalCard}>
@@ -509,8 +745,8 @@ export default function App() {
           <Field label="PASSWORD" placeholder="Enter password" value={password} onChangeText={setPassword} secureTextEntry />
           {!!notice && <Text style={styles.notice}>{notice}</Text>}
           <ActionButton onPress={submitPlayerSignIn}>CONTINUE AS PLAYER</ActionButton>
-          <Pressable onPress={() => setNotice('Admin access is restricted to server-verified administrators; no admin account can be created in this preview.')} style={styles.adminLink}>
-            <Text style={styles.adminLinkText}>Administrator? Use your verified admin account →</Text>
+          <Pressable onPress={() => { setNotice(''); setAdminNotice(''); setModal('adminSignIn'); }} style={styles.adminLink}>
+            <Text style={styles.adminLinkText}>Owner-approved administrator? Sign in →</Text>
           </Pressable>
         </View>
       </View>
@@ -533,11 +769,27 @@ export default function App() {
             <Text style={styles.footerBrand}>IBMOl ARCADE</Text>
             <Text style={styles.footerText}>Original games. Good play. Coming together.</Text>
             <Text style={styles.footerFine}>Preview build · Games, accounts, payments, ads, and updates require production services.</Text>
+            <Pressable onPress={() => { setAdminNotice(''); setModal('adminSignIn'); }} style={styles.adminLink}>
+              <Text style={styles.adminLinkText}>Admin sign in</Text>
+            </Pressable>
           </View>
         </View>
       </ScrollView>
       {renderTabs()}
       {renderModal()}
+      {!!pendingRemoval && (
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.sectionKicker}>REMOVE ADMIN ACCESS</Text>
+            <Text style={styles.modalTitle}>Remove this email?</Text>
+            <Text style={styles.pageDescription}>{pendingRemoval} will no longer be allowed into the admin portal.</Text>
+            <View style={styles.confirmActions}>
+              <ActionButton secondary onPress={() => setPendingRemoval('')}>CANCEL</ActionButton>
+              <ActionButton onPress={removeAdministrator}>REMOVE ACCESS</ActionButton>
+            </View>
+          </View>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -673,6 +925,15 @@ const styles = StyleSheet.create({
   emptyTitle: { color: '#f4f6fc', fontSize: 17, fontWeight: '900', marginBottom: 7, textAlign: 'center' },
   supportCard: { padding: 16, backgroundColor: '#131827', borderWidth: 1, borderColor: '#272f43', borderRadius: 16, marginTop: 4 },
   supportTitle: { color: '#f4f6fc', fontSize: 15, fontWeight: '900', marginBottom: 15 },
+  adminPanel: { padding: 16, marginTop: 8, marginBottom: 16, backgroundColor: '#131827', borderWidth: 1, borderColor: '#272f43', borderRadius: 16 },
+  adminList: { marginTop: 17, borderTopWidth: 1, borderColor: '#2a3044' },
+  adminRow: { minHeight: 55, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottomWidth: 1, borderColor: '#2a3044', paddingVertical: 9 },
+  adminIdentity: { flex: 1 },
+  adminEntryEmail: { color: '#e8ebf3', fontSize: 10, fontWeight: '800' },
+  adminEntryRole: { color: '#8d97ad', fontSize: 8, fontWeight: '800', letterSpacing: 1, marginTop: 4 },
+  removeButton: { borderWidth: 1, borderColor: '#714b58', borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10 },
+  removeButtonText: { color: '#ff9b9b', fontSize: 8, fontWeight: '900', letterSpacing: 0.6 },
+  confirmActions: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   notice: { color: '#f3c97a', fontSize: 10, lineHeight: 15, marginBottom: 10 },
   footer: { borderTopWidth: 1, borderColor: '#202537', paddingTop: 19, marginTop: 20, alignItems: 'center' },
   footerBrand: { color: '#b8ff5c', fontSize: 9, fontWeight: '900', letterSpacing: 1.4 },
