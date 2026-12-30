@@ -108,9 +108,9 @@ export default function App() {
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [selectedGame, setSelectedGame] = useState(games[0]);
-  const [score, setScore] = useState(0);
   const [seconds, setSeconds] = useState(30);
   const [playing, setPlaying] = useState(false);
+  const [world, setWorld] = useState({ tick: 0, lane: 1, hazards: [], lives: 3, boostTicks: 0, shieldTicks: 0, score: 0 });
   const [user, setUser] = useState(null);
   const [modal, setModal] = useState('');
   const [email, setEmail] = useState('');
@@ -129,6 +129,51 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [playing, seconds]);
 
+  useEffect(() => {
+    if (!playing) return undefined;
+    const timer = setInterval(() => {
+      setWorld((current) => {
+        const tick = current.tick + 1;
+        const boosted = selectedGame.genre === 'Racing' && current.boostTicks > 0;
+        const speed = boosted ? 14 : 9;
+        const incoming = current.hazards.map((hazard) => ({
+          ...hazard,
+          progress: hazard.progress + speed,
+        }));
+        const crossing = incoming.filter((hazard) => hazard.progress >= 82 && hazard.progress - speed < 82);
+        const collided = crossing.some((hazard) => hazard.lane === current.lane && current.shieldTicks === 0);
+        const hazards = incoming.filter((hazard) => hazard.progress < 105 && !(
+          hazard.progress >= 82 && hazard.lane === current.lane && current.shieldTicks === 0
+        ));
+        if (tick % 8 === 0) {
+          hazards.push({
+            id: tick,
+            lane: Math.floor(Math.random() * 3),
+            progress: 0,
+            icon: selectedGame.genre === 'Racing' ? ['🚧', '🚙', '🛢️'][Math.floor(Math.random() * 3)]
+              : selectedGame.genre === 'Survival' ? ['☄️', '🌪️', '🪨'][Math.floor(Math.random() * 3)]
+                : ['🤖', '👾', '⚔️'][Math.floor(Math.random() * 3)],
+          });
+        }
+        return {
+          ...current,
+          tick,
+          hazards,
+          score: current.score + (selectedGame.genre === 'Racing' && tick % 4 === 0 ? (boosted ? 15 : 10)
+            : selectedGame.genre === 'Survival' && tick % 4 === 0 ? 5 : 0),
+          lives: current.lives - (collided ? 1 : 0),
+          boostTicks: Math.max(0, current.boostTicks - 1),
+          shieldTicks: Math.max(0, current.shieldTicks - 1),
+        };
+      });
+    }, 250);
+    return () => clearInterval(timer);
+  }, [playing, selectedGame]);
+
+  useEffect(() => {
+    if (world.lives === 0) setPlaying(false);
+  }, [world.lives]);
+
   const visibleGames = useMemo(() => games.filter((game) => {
     const matchesFilter = filter === 'All' || game.genre === filter;
     const matchesSearch = `${game.title} ${game.genre}`.toLowerCase().includes(search.toLowerCase());
@@ -137,10 +182,38 @@ export default function App() {
 
   const launchGame = (game) => {
     setSelectedGame(game);
-    setScore(0);
     setSeconds(30);
+    setWorld({ tick: 0, lane: 1, hazards: [], lives: 3, boostTicks: 0, shieldTicks: 0, score: 0 });
     setPlaying(true);
     setScreen('game');
+  };
+
+  const startRound = () => {
+    setSeconds(30);
+    setWorld({ tick: 0, lane: 1, hazards: [], lives: 3, boostTicks: 0, shieldTicks: 0, score: 0 });
+    setPlaying(true);
+  };
+
+  const moveLane = (direction) => {
+    setWorld((current) => ({ ...current, lane: Math.max(0, Math.min(2, current.lane + direction)) }));
+  };
+
+  const useGameAction = () => {
+    if (selectedGame.genre === 'Racing') {
+      setWorld((current) => ({ ...current, boostTicks: 8 }));
+      return;
+    }
+    if (selectedGame.genre === 'Survival') {
+      setWorld((current) => ({ ...current, shieldTicks: 5 }));
+      return;
+    }
+    setWorld((current) => {
+      const target = current.hazards.find((hazard) => (
+        hazard.lane === current.lane && hazard.progress >= 25 && hazard.progress < 82
+      ));
+      if (!target) return current;
+      return { ...current, score: current.score + 100, hazards: current.hazards.filter((hazard) => hazard.id !== target.id) };
+    });
   };
 
   const submitPlayerSignIn = () => {
@@ -285,34 +358,77 @@ export default function App() {
     <View style={styles.playScreen}>
       <Pressable onPress={() => { setPlaying(false); setScreen('arcade'); }}><Text style={styles.backLink}>←  BACK TO ARCADE</Text></Pressable>
       <View style={styles.playHeader}>
-        <Text style={styles.sectionKicker}>QUICK PLAY · DEMO</Text>
+        <Text style={styles.sectionKicker}>{selectedGame.genre.toUpperCase()} RUN · ARCADE PROTOTYPE</Text>
         <Text style={styles.pageTitle}>{selectedGame.title}</Text>
-        <Text style={styles.pageDescription}>Tap the target as fast as you can before the clock runs out.</Text>
+        <Text style={styles.pageDescription}>
+          {selectedGame.genre === 'Racing' ? 'Steer between lanes, miss the traffic, and use boost to fly down the road.'
+            : selectedGame.genre === 'Survival' ? 'Watch the incoming hazards, dodge across lanes, and dash through danger.'
+              : 'Move into position and strike incoming rivals before they reach you.'}
+        </Text>
       </View>
       <View style={styles.scoreboard}>
-        <View><Text style={styles.scoreLabel}>SCORE</Text><Text style={styles.scoreNumber}>{score.toString().padStart(2, '0')}</Text></View>
+        <View><Text style={styles.scoreLabel}>SCORE</Text><Text style={styles.scoreNumber}>{world.score.toString().padStart(2, '0')}</Text></View>
         <View style={styles.timerWrap}><Text style={styles.scoreLabel}>TIME</Text><Text style={styles.timerNumber}>00:{seconds.toString().padStart(2, '0')}</Text></View>
+        <View style={styles.livesWrap}><Text style={styles.scoreLabel}>SHIELDS</Text><Text style={styles.livesNumber}>{'◆ '.repeat(world.lives).trim() || '—'}</Text></View>
       </View>
-      <View style={styles.arena}>
-        {playing ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Hit target"
-            onPress={() => setScore((current) => current + 1)}
-            style={({ pressed }) => [styles.target, pressed && styles.targetPressed]}
-          >
-            <Text style={styles.targetSpark}>✦</Text><Text style={styles.targetIcon}>✹</Text><Text style={styles.targetHint}>TAP!</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.gameOver}>
-            <Text style={styles.gameOverIcon}>{seconds === 0 ? '🏁' : '⚡'}</Text>
-            <Text style={styles.gameOverTitle}>{seconds === 0 ? 'TIME IS UP' : 'READY WHEN YOU ARE'}</Text>
-            <Text style={styles.gameOverCopy}>{seconds === 0 ? `You scored ${score} hits. Go again and beat it!` : 'Start a round and tap the target to score.'}</Text>
-            <ActionButton onPress={() => { setScore(0); setSeconds(30); setPlaying(true); }}>START 30-SECOND ROUND</ActionButton>
+      <View style={[styles.arena, selectedGame.genre === 'Racing' && styles.raceArena, selectedGame.genre === 'Survival' && styles.survivalArena]}>
+        <View style={styles.sceneSky}>
+          <Text style={styles.sceneTitle}>{selectedGame.genre === 'Racing' ? 'NIGHT DRIVE  /  CITY CIRCUIT'
+            : selectedGame.genre === 'Survival' ? 'WILDLANDS  /  SECTOR 07' : 'COMBAT ZONE  /  ROUND 01'}</Text>
+          <View style={styles.sceneHorizon} />
+          <View style={styles.sceneRoad}>
+            {[0, 1, 2].map((lane) => (
+              <View key={lane} style={styles.sceneLane}>
+                {lane < 2 && <View style={styles.laneDivider} />}
+              </View>
+            ))}
+            {world.hazards.map((hazard) => (
+              <View
+                key={hazard.id}
+                style={[
+                  styles.incomingHazard,
+                  { left: `${18 + hazard.lane * 32}%`, top: `${8 + hazard.progress * 0.62}%`, transform: [{ scale: 0.65 + hazard.progress / 180 }] },
+                ]}
+              >
+                <Text style={styles.hazardIcon}>{hazard.icon}</Text>
+              </View>
+            ))}
+            <View style={[styles.playerSprite, { left: `${18 + world.lane * 32}%` }]}>
+              <Text style={styles.playerIcon}>{selectedGame.genre === 'Racing' ? '🏎️' : selectedGame.genre === 'Survival' ? '🏃' : '🦸'}</Text>
+            </View>
           </View>
-        )}
+          <Text style={styles.sceneStatus}>
+            {world.shieldTicks > 0 ? 'DASH SHIELD ACTIVE'
+              : world.boostTicks > 0 ? 'BOOST ENGAGED'
+                : playing ? 'INCOMING — PICK YOUR LANE' : 'READY TO DROP IN'}
+          </Text>
+        </View>
+        {!playing ? (
+          <View style={styles.gameOverlay}>
+            <View style={styles.gameOver}>
+              <Text style={styles.gameOverIcon}>{world.lives === 0 ? '💥' : seconds === 0 ? '🏁' : '⚡'}</Text>
+              <Text style={styles.gameOverTitle}>{world.lives === 0 ? 'RUN OVER' : seconds === 0 ? 'FINISH LINE' : 'READY TO PLAY'}</Text>
+              <Text style={styles.gameOverCopy}>{world.lives === 0 || seconds === 0 ? `Final score: ${world.score}. Jump back in and beat it.` : 'Use the lane controls below. Watch the road and react to what is coming.'}</Text>
+              <ActionButton onPress={startRound}>START 30-SECOND RUN</ActionButton>
+            </View>
+          </View>
+        ) : null}
       </View>
-      <Text style={styles.disclaimer}>Arcade prototype · Full game releases are planned for future updates.</Text>
+      <View style={styles.controls}>
+        <View style={styles.steeringControls}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Move left" onPress={() => moveLane(-1)} style={styles.controlButton}>
+            <Text style={styles.controlArrow}>←</Text><Text style={styles.controlCaption}>LEFT</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Move right" onPress={() => moveLane(1)} style={styles.controlButton}>
+            <Text style={styles.controlArrow}>→</Text><Text style={styles.controlCaption}>RIGHT</Text>
+          </Pressable>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={selectedGame.genre === 'Racing' ? 'Boost' : selectedGame.genre === 'Survival' ? 'Dash' : 'Attack'} onPress={useGameAction} style={styles.actionButton}>
+          <Text style={styles.actionIcon}>{selectedGame.genre === 'Racing' ? '⚡' : selectedGame.genre === 'Survival' ? '⛨' : '✦'}</Text>
+          <Text style={styles.actionLabel}>{selectedGame.genre === 'Racing' ? 'BOOST' : selectedGame.genre === 'Survival' ? 'DASH' : 'STRIKE'}</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.disclaimer}>Playable arcade prototype · Original full 3D game releases would require dedicated game production.</Text>
     </View>
   );
 
@@ -522,12 +638,31 @@ const styles = StyleSheet.create({
   scoreNumber: { color: '#b8ff5c', fontSize: 26, fontWeight: '900', marginTop: 3 },
   timerWrap: { alignItems: 'flex-end' },
   timerNumber: { color: '#f5f6fb', fontSize: 26, fontWeight: '900', marginTop: 3 },
-  arena: { minHeight: 280, borderRadius: 19, backgroundColor: '#141a29', borderWidth: 1, borderColor: '#293147', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  target: { width: 112, height: 112, borderRadius: 58, backgroundColor: '#b8ff5c', alignItems: 'center', justifyContent: 'center', shadowColor: '#b8ff5c', shadowOpacity: 0.5, shadowRadius: 22, elevation: 7 },
-  targetPressed: { transform: [{ scale: 0.88 }] },
-  targetSpark: { position: 'absolute', top: 10, right: 16, color: '#476323', fontSize: 19 },
-  targetIcon: { color: '#17210d', fontSize: 45, lineHeight: 48 },
-  targetHint: { color: '#2f431b', fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  arena: { height: 320, borderRadius: 19, backgroundColor: '#141a29', borderWidth: 1, borderColor: '#293147', overflow: 'hidden', position: 'relative' },
+  raceArena: { backgroundColor: '#111b23' },
+  survivalArena: { backgroundColor: '#15221d' },
+  sceneSky: { flex: 1, overflow: 'hidden', backgroundColor: '#131b2b' },
+  sceneTitle: { position: 'absolute', zIndex: 2, top: 12, left: 13, color: '#d9e3f2', fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  sceneHorizon: { position: 'absolute', top: 49, left: 0, right: 0, height: 2, backgroundColor: '#b8ff5c88' },
+  sceneRoad: { position: 'absolute', top: 50, bottom: 0, left: '12%', right: '12%', flexDirection: 'row', backgroundColor: '#20283a', borderTopWidth: 2, borderTopColor: '#526077', overflow: 'hidden', transform: [{ perspective: 320 }, { rotateX: '8deg' }] },
+  sceneLane: { flex: 1, borderLeftWidth: 1, borderColor: '#ffffff14', alignItems: 'center' },
+  laneDivider: { height: '100%', width: 1, borderStyle: 'dashed', borderLeftWidth: 2, borderColor: '#ffffff55' },
+  incomingHazard: { position: 'absolute', zIndex: 2, width: 36, height: 36, marginLeft: -18, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0d1320cc', borderWidth: 1, borderColor: '#b8ff5c66' },
+  hazardIcon: { fontSize: 20 },
+  playerSprite: { position: 'absolute', zIndex: 3, bottom: 17, width: 38, height: 42, marginLeft: -19, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: '#b8ff5c22', borderWidth: 1, borderColor: '#b8ff5c99' },
+  playerIcon: { fontSize: 25 },
+  sceneStatus: { position: 'absolute', bottom: 10, alignSelf: 'center', color: '#b8ff5c', fontSize: 8, fontWeight: '900', letterSpacing: 1.1, textShadowColor: '#000', textShadowRadius: 4 },
+  gameOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#080c14bb' },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, gap: 10 },
+  steeringControls: { flex: 1, flexDirection: 'row', gap: 9 },
+  controlButton: { flex: 1, minHeight: 58, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, borderRadius: 14, backgroundColor: '#1a2030', borderWidth: 1, borderColor: '#394157' },
+  controlArrow: { color: '#f2f5fc', fontSize: 20, fontWeight: '900' },
+  controlCaption: { color: '#c4cbda', fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  actionButton: { width: 91, height: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: '#b8ff5c', borderWidth: 1, borderColor: '#d0ff97' },
+  actionIcon: { color: '#15200a', fontSize: 17, fontWeight: '900' },
+  actionLabel: { color: '#1b260f', fontSize: 8, fontWeight: '900', letterSpacing: 1, marginTop: 2 },
+  livesWrap: { alignItems: 'flex-end' },
+  livesNumber: { color: '#ffac72', fontSize: 13, fontWeight: '900', marginTop: 7 },
   gameOver: { alignItems: 'center', padding: 20 },
   gameOverIcon: { fontSize: 39, marginBottom: 10 },
   gameOverTitle: { color: '#f5f7fd', fontSize: 16, fontWeight: '900', letterSpacing: 1 },
