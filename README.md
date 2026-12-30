@@ -13,6 +13,10 @@ npm run ios
 
 Android and iOS development require their respective SDKs or Expo Go. iOS builds require macOS.
 
+## Public web deployment
+
+The GitHub Actions workflow builds the web app and deploys it to GitHub Pages on pushes to `main`. Enable **Settings → Pages → Build and deployment → GitHub Actions** in the repository to activate the deployment. The published site will be served from the repository’s GitHub Pages URL.
+
 ## Prototype features
 
 - Twenty original free-game listings with search and genre filters, plus a premium-game preview.
