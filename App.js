@@ -117,7 +117,6 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [modal, setModal] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [supportMessage, setSupportMessage] = useState('');
   const [notice, setNotice] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
@@ -165,10 +164,10 @@ export default function App() {
       const handleDeepLink = async (url) => {
         if (!url?.includes('code=')) return;
         const { error } = await supabase.auth.exchangeCodeForSession(url);
-        if (error) setAdminNotice('That sign-in link has expired. Request a new one.');
+        if (error) setNotice('That sign-in link has expired. Request a new one.');
       };
       Linking.getInitialURL().then(handleDeepLink).catch(() => {
-        setAdminNotice('Could not open the sign-in link on this device. Try the link in your browser.');
+        setNotice('Could not open the sign-in link on this device. Try the link in your browser.');
       });
       const linkSubscription = Linking.addEventListener('url', ({ url }) => handleDeepLink(url));
       return () => {
@@ -184,19 +183,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
-    const syncAdminRoute = () => {
-      const onAdminRoute = window.location.hash === '#/admin';
-      setScreen((current) => onAdminRoute ? 'admin' : current === 'admin' ? 'home' : current);
-      setModal((current) => onAdminRoute ? 'adminSignIn' : current === 'adminSignIn' ? '' : current);
-      if (onAdminRoute) setAdminNotice('');
-    };
-    syncAdminRoute();
-    window.addEventListener('hashchange', syncAdminRoute);
-    return () => window.removeEventListener('hashchange', syncAdminRoute);
-  }, []);
-
-  useEffect(() => {
     if (!authSession || !supabase) {
       setAdminRole(null);
       setUser((current) => current?.role === 'owner' || current?.role === 'admin' ? null : current);
@@ -208,12 +194,16 @@ export default function App() {
     supabase.rpc('current_admin_role').then(async ({ data, error }) => {
       if (!active) return;
       if (error) {
-        setAdminNotice('Admin access is not configured yet. Contact the app owner.');
+        setNotice('Could not determine account access. Try signing in again later.');
         return;
       }
       if (data !== 'owner' && data !== 'admin') {
-        setAdminNotice('This email is not approved for the admin portal.');
-        await supabase.auth.signOut();
+        setAdminRole(null);
+        setUser({ name: authSession.user.email, role: 'player' });
+        setAdminNotice('');
+        setModal('');
+        setNotice('');
+        setScreen('home');
         return;
       }
       setAdminRole(data);
@@ -332,41 +322,30 @@ export default function App() {
     });
   };
 
-  const submitPlayerSignIn = () => {
-    if (!email.trim() || !password.trim()) {
-      setNotice('Enter your email and password to continue.');
-      return;
-    }
-    setUser({ name: email.split('@')[0] || 'Player', role: 'player' });
-    setPassword('');
-    setModal('');
-    setNotice('');
-  };
-
-  const requestAdminSignIn = async () => {
+  const requestSignIn = async () => {
     if (!supabaseConfigured || !supabase) {
-      setAdminNotice('Admin sign-in is not connected yet. The app owner must finish the Supabase setup.');
+      setNotice('Sign-in is not connected yet. The app owner must finish the Supabase setup.');
       return;
     }
-    if (!adminEmail.trim() || !adminEmail.includes('@')) {
-      setAdminNotice('Enter the email address approved by the app owner.');
+    if (!email.trim() || !email.includes('@')) {
+      setNotice('Enter a valid email address to continue.');
       return;
     }
     setAdminBusy(true);
-    setAdminNotice('');
+    setNotice('');
     const redirectTo = Platform.OS === 'web' && typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
-      : Linking.createURL('admin-access');
+      : Linking.createURL('auth-callback');
     try {
       const { error } = await supabase.auth.signInWithOtp({
-        email: adminEmail.trim().toLowerCase(),
+        email: email.trim().toLowerCase(),
         options: { emailRedirectTo: redirectTo },
       });
-      setAdminNotice(error
+      setNotice(error
         ? 'Could not send the sign-in link. Check the Supabase Auth email settings and try again.'
-        : 'If this address is approved, a secure sign-in link will arrive by email.');
+        : 'If the address is valid, a secure sign-in link will arrive by email.');
     } catch {
-      setAdminNotice('Could not reach Supabase. Check the connection and try again.');
+      setNotice('Could not reach Supabase. Check the connection and try again.');
     } finally {
       setAdminBusy(false);
     }
@@ -660,7 +639,7 @@ export default function App() {
 
   const renderAdmin = () => {
     if (adminRole !== 'owner' && adminRole !== 'admin') {
-      return <View style={styles.emptyState}><Text style={styles.emptyTitle}>Admin access restricted</Text><Text style={styles.pageDescription}>This portal is restricted to owner-approved, email-verified administrators.</Text><ActionButton secondary onPress={() => setScreen('home')}>BACK TO HOME</ActionButton></View>;
+      return <View style={styles.emptyState}><Text style={styles.emptyTitle}>Admin access restricted</Text><Text style={styles.pageDescription}>Your verified email does not have administrator access.</Text><ActionButton secondary onPress={() => setScreen('home')}>BACK TO HOME</ActionButton></View>;
     }
     return (
       <View style={styles.pageIntro}>
@@ -737,7 +716,7 @@ export default function App() {
             <Text style={styles.sectionKicker}>{adminRole ? 'VERIFIED ADMIN ACCOUNT' : 'PLAYER ACCOUNT'}</Text><Text style={styles.modalTitle}>Hey, {user?.name}.</Text>
             <Text style={styles.pageDescription}>{adminRole ? 'Your admin sign-in uses a verified, owner-approved email.' : 'This is a prototype player session. Account settings and saved progress are not connected yet.'}</Text>
             <ActionButton secondary onPress={async () => {
-              if (adminRole && supabase) await supabase.auth.signOut();
+              if (authSession && supabase) await supabase.auth.signOut();
               if (Platform.OS === 'web' && typeof window !== 'undefined') {
                 window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
               }
@@ -762,31 +741,15 @@ export default function App() {
         </View>
       );
     }
-    if (modal === 'adminSignIn') {
-      return (
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Pressable style={styles.closeButton} onPress={() => setModal('')}><Text style={styles.closeText}>×</Text></Pressable>
-            <Text style={styles.sectionKicker}>OWNER-APPROVED ACCOUNTS ONLY</Text>
-            <Text style={styles.modalTitle}>Admin sign in</Text>
-            <Text style={styles.pageDescription}>Enter an email the owner added to the allowlist. We'll send a one-time secure sign-in link; there are no admin passwords in this app.</Text>
-            <Field label="APPROVED EMAIL" placeholder="name@example.com" value={adminEmail} onChangeText={setAdminEmail} />
-            {!!adminNotice && <Text style={styles.notice}>{adminNotice}</Text>}
-            <ActionButton onPress={requestAdminSignIn}>{adminBusy ? 'SENDING…' : 'EMAIL ME A SIGN-IN LINK'}</ActionButton>
-          </View>
-        </View>
-      );
-    }
     return (
       <View style={styles.modalBackdrop}>
         <View style={styles.modalCard}>
           <Pressable style={styles.closeButton} onPress={() => { setModal(''); setNotice(''); }}><Text style={styles.closeText}>×</Text></Pressable>
-          <Text style={styles.sectionKicker}>WELCOME BACK</Text><Text style={styles.modalTitle}>Sign in to play.</Text>
-          <Text style={styles.pageDescription}>Player sign-in is a local preview only. No account is created or password stored.</Text>
+          <Text style={styles.sectionKicker}>ONE SECURE SIGN-IN</Text><Text style={styles.modalTitle}>Welcome to IBMol.</Text>
+          <Text style={styles.pageDescription}>Enter your email and we’ll send a secure sign-in link. Your verified email determines your access: approved administrators enter the admin portal; everyone else enters as a player.</Text>
           <Field label="EMAIL" placeholder="you@example.com" value={email} onChangeText={setEmail} />
-          <Field label="PASSWORD" placeholder="Enter password" value={password} onChangeText={setPassword} secureTextEntry />
           {!!notice && <Text style={styles.notice}>{notice}</Text>}
-          <ActionButton onPress={submitPlayerSignIn}>CONTINUE AS PLAYER</ActionButton>
+          <ActionButton onPress={requestSignIn}>{adminBusy ? 'SENDING…' : 'EMAIL ME A SIGN-IN LINK'}</ActionButton>
         </View>
       </View>
     );

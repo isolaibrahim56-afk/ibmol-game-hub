@@ -19,7 +19,7 @@ The GitHub Actions workflow builds the web app and deploys it to GitHub Pages on
 
 ## Secure admin portal setup
 
-The admin portal uses Supabase email magic links and a database allowlist. The first owner is provisioned manually; only that owner can add or remove administrator emails. Player sign-in is in the normal profile menu. The separate admin sign-in route is `YOUR_APP_URL/#/admin`; it is not linked from the player interface. Visiting that route does not grant access: the server checks the verified email against the allowlist, and unapproved accounts are rejected. Removing an email revokes its database access.
+Everyone signs in from the same profile sign-in form using a Supabase email magic link. After email verification, the server checks the allowlist: the owner/admin email enters the admin portal, while every other signed-in email gets player access. Players do not see the admin tab. Only the owner can add or remove administrator emails; removing an email revokes its database access.
 
 1. Create a Supabase project and run `supabase/migrations/202612300001_admin_allowlist.sql` in the Supabase SQL Editor.
 2. In the SQL Editor, replace `OWNER_EMAIL` below with the owner's verified email, then insert the one `owner` row. Do not commit the owner's email or Supabase credentials to this repository.
@@ -28,9 +28,9 @@ The admin portal uses Supabase email magic links and a database allowlist. The f
    insert into public.admin_allowlist (email, role)
    values (lower(trim('OWNER_EMAIL')), 'owner');
    ```
-3. In Supabase Auth URL Configuration, allow the GitHub Pages URL and the native redirect `ibmolgamehub://admin-access`.
+3. In Supabase Auth URL Configuration, allow the GitHub Pages URL and the native redirect `ibmolgamehub://auth-callback`.
 4. Add repository Actions secrets named `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. The Pages workflow reads these when it builds. For local development, put the same values in an ignored `.env.local` file.
-5. Redeploy, open `YOUR_APP_URL/#/admin`, and request a magic link using the owner's approved email. Add other verified email addresses from the owner portal.
+5. Redeploy, use the app's normal **Sign in** control, and request a magic link using the owner's approved email. The verified email will automatically determine the account role. Add other verified email addresses from the owner portal.
 
 The anon/publishable key is expected in the client; row-level security in the migration is what protects the allowlist. Never put a Supabase service-role key in the app, Actions build variables, or browser code. Until a Supabase project and secrets are configured, admin sign-in stays unavailable rather than falling back to client-side role checks.
 
@@ -42,11 +42,11 @@ The owner portal includes an earnings and payouts preview for game sales and ads
 - Playable 30-second genre-based arcade rounds: steer around traffic, dodge hazards, or move and strike approaching enemies.
 - Responsive perspective-style game scenes with lane controls, boosts/dashes/strikes, shields, and scoring on web and mobile.
 - Player sign-in, support, sponsored-placement, library, and admin-portal interface previews.
-- The player interface has no admin sign-in link; the separate admin route is protected by verified email allowlisting and database row-level security.
+- Player and admin accounts use the same sign-in form; the verified email allowlist determines whether the admin portal is available.
 
 ## Before a public launch
 
-This repository is a front-end prototype, not a production game store. The mini-games are original 2D perspective-style arcade prototypes, not full 3D games. Player sign-in and support are previews; admin sign-in works only after completing the Supabase setup above. The listed titles are concepts, not full releases. Premium purchases, ads, saved progress, and weekly releases are not connected. Do not collect real passwords or payment details in this build.
+This repository is a front-end prototype, not a production game store. The mini-games are original 2D perspective-style arcade prototypes, not full 3D games. Sign-in and support need production configuration; role-based admin access works only after completing the Supabase setup above. The listed titles are concepts, not full releases. Premium purchases, ads, saved progress, and weekly releases are not connected. Do not collect payment details in this build.
 
 Connect authentication to a trusted backend that assigns roles and enforces admin authorization on every protected API. Add a real support provider, a compliant payment provider (including refunds and purchase restoration), consent-aware and clearly labeled advertising, and a tested release pipeline before launch. Schedule and staff weekly game updates rather than presenting the current weekly label as an automated delivery promise. Only publish original or properly licensed game content and sponsor materials.
 
