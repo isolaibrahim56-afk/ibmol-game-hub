@@ -34,6 +34,8 @@ The admin portal uses Supabase email magic links and a database allowlist. The f
 
 The anon/publishable key is expected in the client; row-level security in the migration is what protects the allowlist. Never put a Supabase service-role key in the app, Actions build variables, or browser code. Until a Supabase project and secrets are configured, admin sign-in stays unavailable rather than falling back to client-side role checks.
 
+The owner portal includes an earnings and payouts preview for game sales and ads. It is not connected to a payment processor or ad network and does not receive money yet. Configure payout bank details only inside the chosen provider's verified dashboard; do not put bank details in this app or repository. Connect provider webhooks/server reporting before showing real balances.
+
 ## Prototype features
 
 - Twenty original free-game listings with search and genre filters, plus a premium-game preview.

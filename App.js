@@ -668,7 +668,32 @@ export default function App() {
         <Text style={styles.pageTitle}>Admin portal</Text>
         <Text style={styles.pageDescription}>Signed in as {authSession?.user?.email}. Only verified, approved email addresses can access this area.</Text>
         {adminRole === 'owner' ? (
-          <View style={styles.adminPanel}>
+          <>
+            <View style={styles.adminPanel}>
+              <Text style={styles.supportTitle}>Earnings & payouts</Text>
+              <Text style={styles.pageDescription}>Track game sales and advertising income here after payment and ad providers are connected.</Text>
+              <View style={styles.revenueGrid}>
+                <View style={styles.revenueCard}>
+                  <Text style={styles.revenueLabel}>GAME SALES</Text>
+                  <Text style={styles.revenueValue}>Not connected</Text>
+                  <Text style={styles.revenueCaption}>Store payments / web checkout</Text>
+                </View>
+                <View style={styles.revenueCard}>
+                  <Text style={styles.revenueLabel}>AD EARNINGS</Text>
+                  <Text style={styles.revenueValue}>Not connected</Text>
+                  <Text style={styles.revenueCaption}>Ad network reporting</Text>
+                </View>
+              </View>
+              <View style={styles.payoutNotice}>
+                <Text style={styles.payoutIcon}>↗</Text>
+                <View style={styles.payoutCopy}>
+                  <Text style={styles.adminEntryEmail}>PAYOUT DESTINATION</Text>
+                  <Text style={styles.revenueCaption}>Add or update bank details only in your verified payment provider account. IBMol never stores or displays the full account number.</Text>
+                </View>
+              </View>
+              <Text style={styles.disclaimer}>No earnings or payouts are active yet. Provider accounts, app-store billing, ad-network approval, and secure server reporting must be configured first.</Text>
+            </View>
+            <View style={styles.adminPanel}>
             <Text style={styles.supportTitle}>Approved administrators</Text>
             <Text style={styles.pageDescription}>Add an email address to grant admin access. That person must verify the same email to sign in.</Text>
             <Field label="EMAIL TO APPROVE" placeholder="person@example.com" value={adminEmail} onChangeText={setAdminEmail} />
@@ -689,7 +714,8 @@ export default function App() {
               ))}
               {adminList.length === 0 && <Text style={styles.disclaimer}>{adminBusy ? 'Loading approved emails…' : 'No approved emails found. Check the database setup.'}</Text>}
             </View>
-          </View>
+            </View>
+          </>
         ) : (
           <View style={styles.adminPanel}>
             <Text style={styles.supportTitle}>Administrator access</Text>
@@ -936,6 +962,14 @@ const styles = StyleSheet.create({
   supportCard: { padding: 16, backgroundColor: '#131827', borderWidth: 1, borderColor: '#272f43', borderRadius: 16, marginTop: 4 },
   supportTitle: { color: '#f4f6fc', fontSize: 15, fontWeight: '900', marginBottom: 15 },
   adminPanel: { padding: 16, marginTop: 8, marginBottom: 16, backgroundColor: '#131827', borderWidth: 1, borderColor: '#272f43', borderRadius: 16 },
+  revenueGrid: { flexDirection: 'row', gap: 9, marginBottom: 12 },
+  revenueCard: { flex: 1, minHeight: 93, padding: 11, borderRadius: 12, backgroundColor: '#1a2030', borderWidth: 1, borderColor: '#30384e' },
+  revenueLabel: { color: '#929bb0', fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  revenueValue: { color: '#f1f3fa', fontSize: 13, fontWeight: '900', marginTop: 10 },
+  revenueCaption: { color: '#8e97ab', fontSize: 9, lineHeight: 14, marginTop: 5 },
+  payoutNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12, borderRadius: 12, backgroundColor: '#22263a', borderWidth: 1, borderColor: '#3a3b54' },
+  payoutIcon: { color: '#b8ff5c', fontSize: 20, fontWeight: '900' },
+  payoutCopy: { flex: 1 },
   adminList: { marginTop: 17, borderTopWidth: 1, borderColor: '#2a3044' },
   adminRow: { minHeight: 55, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottomWidth: 1, borderColor: '#2a3044', paddingVertical: 9 },
   adminIdentity: { flex: 1 },
