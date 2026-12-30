@@ -184,6 +184,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
+    const syncAdminRoute = () => {
+      const onAdminRoute = window.location.hash === '#/admin';
+      setScreen((current) => onAdminRoute ? 'admin' : current === 'admin' ? 'home' : current);
+      setModal((current) => onAdminRoute ? 'adminSignIn' : current === 'adminSignIn' ? '' : current);
+      if (onAdminRoute) setAdminNotice('');
+    };
+    syncAdminRoute();
+    window.addEventListener('hashchange', syncAdminRoute);
+    return () => window.removeEventListener('hashchange', syncAdminRoute);
+  }, []);
+
+  useEffect(() => {
     if (!authSession || !supabase) {
       setAdminRole(null);
       setUser((current) => current?.role === 'owner' || current?.role === 'admin' ? null : current);
@@ -647,7 +660,7 @@ export default function App() {
 
   const renderAdmin = () => {
     if (adminRole !== 'owner' && adminRole !== 'admin') {
-      return <View style={styles.emptyState}><Text style={styles.emptyTitle}>Admin access restricted</Text><Text style={styles.pageDescription}>Only email-verified accounts on the owner's allowlist can access this portal.</Text><ActionButton onPress={() => setModal('adminSignIn')}>ADMIN SIGN IN</ActionButton><ActionButton secondary onPress={() => setScreen('home')}>BACK TO HOME</ActionButton></View>;
+      return <View style={styles.emptyState}><Text style={styles.emptyTitle}>Admin access restricted</Text><Text style={styles.pageDescription}>This portal is restricted to owner-approved, email-verified administrators.</Text><ActionButton secondary onPress={() => setScreen('home')}>BACK TO HOME</ActionButton></View>;
     }
     return (
       <View style={styles.pageIntro}>
@@ -699,6 +712,9 @@ export default function App() {
             <Text style={styles.pageDescription}>{adminRole ? 'Your admin sign-in uses a verified, owner-approved email.' : 'This is a prototype player session. Account settings and saved progress are not connected yet.'}</Text>
             <ActionButton secondary onPress={async () => {
               if (adminRole && supabase) await supabase.auth.signOut();
+              if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+              }
               setUser(null);
               setAdminRole(null);
               setAuthSession(null);
@@ -745,9 +761,6 @@ export default function App() {
           <Field label="PASSWORD" placeholder="Enter password" value={password} onChangeText={setPassword} secureTextEntry />
           {!!notice && <Text style={styles.notice}>{notice}</Text>}
           <ActionButton onPress={submitPlayerSignIn}>CONTINUE AS PLAYER</ActionButton>
-          <Pressable onPress={() => { setNotice(''); setAdminNotice(''); setModal('adminSignIn'); }} style={styles.adminLink}>
-            <Text style={styles.adminLinkText}>Owner-approved administrator? Sign in →</Text>
-          </Pressable>
         </View>
       </View>
     );
@@ -769,9 +782,6 @@ export default function App() {
             <Text style={styles.footerBrand}>IBMOl ARCADE</Text>
             <Text style={styles.footerText}>Original games. Good play. Coming together.</Text>
             <Text style={styles.footerFine}>Preview build · Games, accounts, payments, ads, and updates require production services.</Text>
-            <Pressable onPress={() => { setAdminNotice(''); setModal('adminSignIn'); }} style={styles.adminLink}>
-              <Text style={styles.adminLinkText}>Admin sign in</Text>
-            </Pressable>
           </View>
         </View>
       </ScrollView>
